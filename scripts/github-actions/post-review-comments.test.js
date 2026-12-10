@@ -1004,6 +1004,37 @@ async function testIncrementalSkipsOverlapping() {
   assert.strictEqual(outputs.comments_inline, "1");
 }
 
+// Under a GitHub App installation token getAuthenticatedLogin() 403s, so the
+// app's own history is recognized by OCR's inline marker plus a Bot author.
+// A human quoting the marker is not history.
+async function testIncrementalRecognizesAppTokenHistoryByMarker() {
+  const marker = `<!-- ${newCommentId("42-1")} -->`;
+  const history = [
+    { path: "src/a.js", line: 10, start_line: 10, side: "RIGHT", body: `finding\n${marker}`, user: { login: "ocr-by-helion[bot]", type: "Bot" } },
+    { path: "src/b.js", line: 5, start_line: 5, side: "RIGHT", body: `quoted\n${marker}`, user: { login: "alice", type: "User" } },
+  ];
+  const result = {
+    comments: [
+      { path: "src/a.js", content: "same finding", start_line: 10, end_line: 10 },
+      { path: "src/b.js", content: "finding at a human quote", start_line: 5, end_line: 5 },
+      { path: "src/a.js", content: "new finding", start_line: 20, end_line: 20 },
+    ],
+    warnings: [],
+  };
+
+  const { github, outputs } = await run({
+    result,
+    githubOpts: { history },
+    opts: { stickySummary: true, incremental: true },
+  });
+
+  assert.ok(github.authCalls.length > 0, "the installation-token mock answered GET /user with 403");
+  const sent = github.createReviewCalls.flatMap((call) => call.comments);
+  assert.deepStrictEqual(sent.map((c) => [c.path, c.line]), [["src/a.js", 20], ["src/b.js", 5]]);
+  assert.strictEqual(outputs.comments_skipped, "1");
+  assert.strictEqual(outputs.comments_inline, "2");
+}
+
 async function testIncrementalSkipsSameRunIoUOverlapping() {
   const result = {
     comments: [
@@ -2960,6 +2991,7 @@ async function main() {
   await testLongFailureDiagnosticRetainsRunAnchorAndCheckpoint();
   await testIncrementalSkipsOverlapping();
   await testIncrementalPrefersHighestSeverityOverlap();
+  await testIncrementalRecognizesAppTokenHistoryByMarker();
   await testIncrementalSkipsSameRunIoUOverlapping();
   await testIncrementalAllOverlapPostsNoReview();
   await testIncrementalMultiLineIoUDefaultThreshold();
